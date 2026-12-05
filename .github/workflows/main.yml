@@ -81,17 +81,29 @@ jobs:
           # 2) Gradle JS-i täzeden bukjalamasyn
           sed -i 's/^react {/react {\n    debuggableVariants = ["debug", "release"]/' android/app/build.gradle
           grep -n "debuggableVariants" android/app/build.gradle
+          # 3) Gradle sazlamasynda işleýän node buýruklaryny öňünden barla
+          set +e
+          for CMD in "react-native-config --json --platform android" "resolve --json --platform android"; do
+            echo "===== autolinking $CMD ====="
+            node --no-warnings --eval "require('expo/bin/autolinking')" expo-modules-autolinking $CMD > /tmp/al.out 2> /tmp/al.err
+            RC=$?
+            echo "exit=$RC"; tail -n 40 /tmp/al.err
+            if [ $RC -ne 0 ]; then
+              echo "::error::autolinking ($CMD): $(grep -v '^\s*at ' /tmp/al.err | grep -v '^$' | head -n 3 | tr '\n' ' ' | cut -c1-500)"
+            fi
+          done
           cd android
-          if ! ./gradlew assembleRelease -PreactNativeArchitectures=${{ matrix.arch }} --no-daemon > /tmp/gradle.log 2>&1; then
-            echo "===== ÝALŇYŞ ÄDIM ====="
-            grep -E "> Task .*FAILED|Execution failed for task" /tmp/gradle.log
-            echo "===== NODE ÝALŇYŞLYGY ====="
-            grep -n -B 40 "FAILURE:" /tmp/gradle.log | head -n 60
-            T=$(grep -m1 -oE "Execution failed for task '[^']+'" /tmp/gradle.log)
-            L=$(grep -B 40 "FAILURE:" /tmp/gradle.log | grep -iE "error|cannot|unable|exception" | head -n 3 | tr '\n' ' ' | cut -c1-500)
-            echo "::error::$T | $L"
+          ./gradlew assembleRelease -PreactNativeArchitectures=${{ matrix.arch }} --no-daemon --console=plain > /tmp/gradle.log 2>&1
+          RC=$?
+          if [ $RC -ne 0 ]; then
+            echo "===== GRADLE ÝALŇYŞLYGY (FAILURE-dan öňki 80 setir) ====="
+            awk '/FAILURE:/{exit} {buf[NR%80]=$0} END{for(i=NR;i<NR+80;i++) if((i%80) in buf) print buf[i%80]}' /tmp/gradle.log
+            echo "===== What went wrong ====="
+            grep -A 12 "What went wrong" /tmp/gradle.log
+            echo "::error::gradle: $(grep -iE 'error|cannot find|unable|exception|not found' /tmp/gradle.log | grep -v -iE 'warning|deprecat' | head -n 3 | tr '\n' ' ' | cut -c1-600)"
             exit 1
           fi
+          set -e
           APK=app/build/outputs/apk/release/app-release.apk
           unzip -l $APK | grep -q libffmpegJNI.so || { echo "::error::FFmpeg APK-da yok"; exit 1; }
           unzip -l $APK | grep -q "assets/index.android.bundle" || { echo "::error::JS bukjasy APK-da yok"; exit 1; }
