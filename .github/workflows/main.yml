@@ -24,11 +24,14 @@ jobs:
           java-version: 17
       - uses: actions/cache@v4
         with:
-          path: |
-            ~/.gradle/caches
-            ~/ffmpeg-aar
-          key: bulut-${{ matrix.arch }}-${{ github.run_id }}
-          restore-keys: bulut-${{ matrix.arch }}-
+          path: ~/.gradle/caches
+          key: gradle-${{ matrix.arch }}-${{ github.run_id }}
+          restore-keys: gradle-${{ matrix.arch }}-
+      - id: ff
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/ffmpeg-aar
+          key: ffmpeg-1.11.1-mp2-v1
       - name: FFmpeg (MP2)
         run: |
           set -e
@@ -42,16 +45,44 @@ jobs:
           cd ~/m3 && ./gradlew -q :lib-decoder-ffmpeg:assembleRelease --no-daemon
           mkdir -p ~/ffmpeg-aar
           cp "$(find . -path '*decoder*ffmpeg*' -name '*release.aar' | head -n 1)" ~/ffmpeg-aar/ffmpeg.aar
-      - name: APK gur
+      - if: steps.ff.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/ffmpeg-aar
+          key: ffmpeg-1.11.1-mp2-v1
+      - name: Taslamany taýýarla
         run: |
           set -e
-          unzip -oq "$(ls *.zip | head -n 1)" && cd bulut-tv
+          unzip -oq "$(ls *.zip | head -n 1)"
+          cd bulut-tv
           mkdir -p ffmpeg-aar && cp ~/ffmpeg-aar/ffmpeg.aar ffmpeg-aar/
           npm install --legacy-peer-deps --no-audit --no-fund
           npx expo install --fix -- --legacy-peer-deps || true
+      - name: JavaScript barlagy
+        working-directory: bulut-tv
+        run: |
+          set -o pipefail
+          if ! npx expo export:embed --platform android --dev false --entry-file index.ts \
+              --bundle-output /tmp/test.bundle --assets-dest /tmp/test-assets > /tmp/js.log 2>&1; then
+            echo "===== JS ÝALŇYŞLYGY ====="
+            tail -n 60 /tmp/js.log
+            echo "::error::$(grep -m1 -iE 'error|unable|cannot' /tmp/js.log | cut -c1-400)"
+            exit 1
+          fi
+          echo "JavaScript kody gowy"
+      - name: APK gur
+        working-directory: bulut-tv
+        run: |
+          set -o pipefail
           npx expo prebuild --platform android --clean --no-install
           echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g" >> android/gradle.properties
-          cd android && ./gradlew assembleRelease -PreactNativeArchitectures=${{ matrix.arch }} --no-daemon
+          cd android
+          if ! ./gradlew assembleRelease -PreactNativeArchitectures=${{ matrix.arch }} --no-daemon > /tmp/gradle.log 2>&1; then
+            echo "===== GRADLE ÝALŇYŞLYGY ====="
+            grep -n -B 30 -A 25 -iE "what went wrong|error:|e: |unable to resolve|failed" /tmp/gradle.log | tail -n 150
+            echo "::error::$(grep -m1 -A3 'What went wrong' /tmp/gradle.log | tr '\n' ' ' | cut -c1-400)"
+            exit 1
+          fi
           APK=app/build/outputs/apk/release/app-release.apk
           unzip -l $APK | grep -q libffmpegJNI.so || { echo "::error::FFmpeg APK-da yok"; exit 1; }
           mkdir -p $GITHUB_WORKSPACE/out
