@@ -58,33 +58,43 @@ jobs:
           mkdir -p ffmpeg-aar && cp ~/ffmpeg-aar/ffmpeg.aar ffmpeg-aar/
           npm install --legacy-peer-deps --no-audit --no-fund
           npx expo install --fix -- --legacy-peer-deps || true
-      - name: JavaScript barlagy
-        working-directory: bulut-tv
-        run: |
-          set -o pipefail
-          if ! npx expo export:embed --platform android --dev false --entry-file index.ts \
-              --bundle-output /tmp/test.bundle --assets-dest /tmp/test-assets > /tmp/js.log 2>&1; then
-            echo "===== JS ÝALŇYŞLYGY ====="
-            tail -n 60 /tmp/js.log
-            echo "::error::$(grep -m1 -iE 'error|unable|cannot' /tmp/js.log | cut -c1-400)"
-            exit 1
-          fi
-          echo "JavaScript kody gowy"
       - name: APK gur
         working-directory: bulut-tv
         run: |
           set -o pipefail
           npx expo prebuild --platform android --clean --no-install
           echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g" >> android/gradle.properties
+          # 1) JS bukjasyny özümiz taýýarlaýarys (Gradle-iň node ädimi ýalňyşlyk berýär)
+          A=android/app/src/main/assets; mkdir -p $A
+          if ! npx expo export:embed --platform android --dev false --minify true --entry-file index.ts \
+              --bundle-output $A/index.android.bundle --assets-dest android/app/src/main/res > /tmp/js.log 2>&1; then
+            tail -n 60 /tmp/js.log
+            echo "::error::JS: $(grep -m1 -iE 'error|unable|cannot' /tmp/js.log | cut -c1-400)"
+            exit 1
+          fi
+          HC=$(find node_modules -path "*linux64-bin/hermesc" -type f | head -n 1)
+          if [ -n "$HC" ]; then
+            chmod +x "$HC"
+            "$HC" -emit-binary -O -out $A/b.hbc $A/index.android.bundle && mv $A/b.hbc $A/index.android.bundle && echo "Hermes bytecode taýýar"
+          fi
+          ls -lh $A
+          # 2) Gradle JS-i täzeden bukjalamasyn
+          sed -i 's/^react {/react {\n    debuggableVariants = ["debug", "release"]/' android/app/build.gradle
+          grep -n "debuggableVariants" android/app/build.gradle
           cd android
           if ! ./gradlew assembleRelease -PreactNativeArchitectures=${{ matrix.arch }} --no-daemon > /tmp/gradle.log 2>&1; then
-            echo "===== GRADLE ÝALŇYŞLYGY ====="
-            grep -n -B 30 -A 25 -iE "what went wrong|error:|e: |unable to resolve|failed" /tmp/gradle.log | tail -n 150
-            echo "::error::$(grep -m1 -A3 'What went wrong' /tmp/gradle.log | tr '\n' ' ' | cut -c1-400)"
+            echo "===== ÝALŇYŞ ÄDIM ====="
+            grep -E "> Task .*FAILED|Execution failed for task" /tmp/gradle.log
+            echo "===== NODE ÝALŇYŞLYGY ====="
+            grep -n -B 40 "FAILURE:" /tmp/gradle.log | head -n 60
+            T=$(grep -m1 -oE "Execution failed for task '[^']+'" /tmp/gradle.log)
+            L=$(grep -B 40 "FAILURE:" /tmp/gradle.log | grep -iE "error|cannot|unable|exception" | head -n 3 | tr '\n' ' ' | cut -c1-500)
+            echo "::error::$T | $L"
             exit 1
           fi
           APK=app/build/outputs/apk/release/app-release.apk
           unzip -l $APK | grep -q libffmpegJNI.so || { echo "::error::FFmpeg APK-da yok"; exit 1; }
+          unzip -l $APK | grep -q "assets/index.android.bundle" || { echo "::error::JS bukjasy APK-da yok"; exit 1; }
           mkdir -p $GITHUB_WORKSPACE/out
           cp $APK $GITHUB_WORKSPACE/out/BulutTV-${{ matrix.arch }}.apk
           ls -lh $GITHUB_WORKSPACE/out
