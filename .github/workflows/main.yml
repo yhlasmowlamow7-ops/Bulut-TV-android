@@ -79,8 +79,8 @@ jobs:
           fi
           ls -lh $A
           # 2) Gradle JS-i täzeden bukjalamasyn
-          sed -i 's/^react {/react {\n    debuggableVariants = ["debug", "release"]/' android/app/build.gradle
-          grep -n "debuggableVariants" android/app/build.gradle
+          printf '\nreact {\n    debuggableVariants = ["debug", "release"]\n}\n' >> android/app/build.gradle
+          echo "--- build.gradle soňy ---"; tail -n 5 android/app/build.gradle
           # 3) Gradle sazlamasynda işleýän node buýruklaryny öňünden barla
           set +e
           for CMD in "react-native-config --json --platform android" "resolve --json --platform android"; do
@@ -100,7 +100,7 @@ jobs:
             awk '/FAILURE:/{exit} {buf[NR%80]=$0} END{for(i=NR;i<NR+80;i++) if((i%80) in buf) print buf[i%80]}' /tmp/gradle.log
             echo "===== What went wrong ====="
             grep -A 12 "What went wrong" /tmp/gradle.log
-            echo "::error::gradle: $(grep -iE 'error|cannot find|unable|exception|not found' /tmp/gradle.log | grep -v -iE 'warning|deprecat' | head -n 3 | tr '\n' ' ' | cut -c1-600)"
+            echo "::error::gradle: $(grep -E 'Execution failed for task|Error:|error:|Exception' /tmp/gradle.log | grep -v -E 'SKIPPED|checkKotlin' | head -n 3 | tr '\n' ' ' | cut -c1-600)"
             exit 1
           fi
           set -e
